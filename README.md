@@ -69,4 +69,5 @@ All functions require a Lua `table` as the root value and throw a Lua error on f
 * **`binary_pack.decode(data)`** — Decodes a binary string back into a Lua table.
 * **`binary_pack.encode_sha(tbl)`** — Encodes a Lua table and appends a 32-byte SHA-256 checksum for tamper and corruption detection.
 * **`binary_pack.decode_sha(data)`** — Verifies the appended 32-byte SHA-256 checksum and decodes the binary string back into a Lua table. Throws an error if the checksum fails or the stream is corrupt.
-* **`binary_pack.scramble(data, key)`** — Obfuscates a binary string using a SHA-256 derived key . `key` must be a non-empty string. - * **`binary_pack.unscramble(data, key)`** — Reverses `binary_pack.scramble()` using the same `key`, restoring the original binary string.
+* **`binary_pack.scramble(data, key)`** — Obfuscates a binary string using a SHA-256 derived key . `key` must be a non-empty string. 
+ * **`binary_pack.unscramble(data, key)`** — Reverses `binary_pack.scramble()` using the same `key`, restoring the original binary string.
