@@ -1,3 +1,13 @@
+-- ignore unless payload was created before the marker table was slightly altered
+-- this is highly unlikely unless a very early build was used.
+-- its only been included for completeness just in case
+-- this module patch will patch the data so it can be resaved in the new format
+
+--  So open the data normally either sys.resource_load or io.open file method
+--  then call patch_payload on the data before decoding
+--  then save the patched data making this process unesse 
+
+
 local M = {}
 
 local function read_u16_le(s, pos)

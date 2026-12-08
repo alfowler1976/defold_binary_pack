@@ -33,3 +33,15 @@ function binary_pack.encode_sha(tbl) end
 ---@param payload_sha string The SHA-256 protected binary string to verify and decode.
 ---@return table tbl The verified and decoded Lua table.
 function binary_pack.decode_sha(payload_sha) end
+
+---Obfuscates a binary string using a SHA-256 derived key and fast keystream.
+---@param data string The binary data to scramble.
+---@param key string The secret key string (must be non-empty).
+---@return string scrambled The scrambled binary string.
+function binary_pack.scramble(data, key) end
+
+---Reverses binary_pack.scramble() using the same key.
+---@param data string The scrambled binary string.
+---@param key string The secret key string used during scrambling.
+---@return string original The restored original binary string.
+function binary_pack.unscramble(data, key) end

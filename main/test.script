@@ -134,6 +134,36 @@ function init(self)
 	local ok_root, _ = pcall(binary_pack.encode, "not_a_table")
 	assert(not ok_root, "FAIL: Non-table root value was not rejected!")
 
+	-- test 5a: scramble / unscramble round-trip (full save pipeline)
+	local scramble_key = "super_secret_save_key_2026"
+	local scrambled_bin = binary_pack.scramble(sha_bin, scramble_key)
+	assert(#scrambled_bin == #sha_bin, "FAIL: Scrambled payload length mismatch!")
+	assert(scrambled_bin ~= sha_bin, "FAIL: Scrambled payload is identical to original!")
+	local unscrambled_bin = binary_pack.unscramble(scrambled_bin, scramble_key)
+	assert(unscrambled_bin == sha_bin, "FAIL: Unscrambled bytes do not match original!")
+	assert(deep_compare(original_data, binary_pack.decode_sha(unscrambled_bin)), "FAIL: Unscrambled SHA decode mismatch!")
+
+	-- test 5b: wrong key rejected by decode_sha
+	local wrong_unscrambled = binary_pack.unscramble(scrambled_bin, "wrong_key")
+	assert(wrong_unscrambled ~= sha_bin, "FAIL: Wrong key produced original bytes!")
+	local ok_wrong_key, _ = pcall(binary_pack.decode_sha, wrong_unscrambled)
+	assert(not ok_wrong_key, "FAIL: Wrong scramble key was not rejected by decode_sha!")
+
+	-- test 5c: empty key trap
+	local ok_empty_key, _ = pcall(binary_pack.scramble, sha_bin, "")
+	assert(not ok_empty_key, "FAIL: Empty scramble key was not rejected!")
+
+	-- test 5d: scramble edge lengths (empty, tail bytes, exact 8-byte multiples)
+	local edge_samples = { "", "A", "1234567", "12345678", "123456789", "BIN\0\255\128\1END" }
+	for _, sample in ipairs(edge_samples) do
+		local s = binary_pack.scramble(sample, scramble_key)
+		assert(#s == #sample, "FAIL: Edge sample length mismatch!")
+		if #sample > 0 then
+			assert(s ~= sample, "FAIL: Edge sample was not modified by scramble!")
+		end
+		assert(binary_pack.unscramble(s, scramble_key) == sample, "FAIL: Edge sample round-trip failed!")
+	end
+
 	-- print unit test summary
 	local unit_results = {
 		{ "1A. Standard Round-Trip",  "All Lua & Defold types + null bytes",      "PASS" },
@@ -146,6 +176,10 @@ function init(self)
 		{ "4D. Bad Userdata Trap",    "Unsupported msg.url safely rejected",      "PASS" },
 		{ "4E. Truncated Stream Trap","Incomplete byte stream safely rejected",   "PASS" },
 		{ "4F. Non-Table Root Trap",  "Single non-table value safely rejected",   "PASS" },
+		{ "5A. Scramble Round-Trip",  "encode_sha -> scramble -> unscramble",     "PASS" },
+		{ "5B. Wrong Scramble Key",   "Mismatched key rejected by SHA-256",       "PASS" },
+		{ "5C. Empty Key Trap",       "Empty scramble key safely rejected",       "PASS" },
+		{ "5D. Scramble Edge Sizes",  "0, 1, 7, 8, 9-byte & null-byte payloads",  "PASS" },
 	}
 
 	print(string.format("%-25s | %-41s | %6s", "Test Case", "Details", "Status"))

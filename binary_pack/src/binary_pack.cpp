@@ -18,6 +18,8 @@
 #define HASH_LUT_SIZE 512    // lookup table size for encode indexing
 #define LUA_STR_CACHE_MAX 16 // max string keys cached on lua stack
 
+#define PERSISTENT_BUF_MAX_CAP 262144 // 256kb ceiling before releasing buffer
+
 // type markers
 // 0x00..0x1f -> standard types (0x1c..0x1f unused)
 // 0x20..0x5f -> free block for future markers / 16-bit refs
@@ -66,6 +68,13 @@ enum TypeMarker : uint8_t {
 // persistent buffer to avoid heap allocations across calls
 static std::vector<uint8_t> g_persistent_buf;
 
+// immediately release buffer memory if it grew beyond the 256kb ceiling
+static inline void ReleaseLargeBuffer() {
+	if (g_persistent_buf.capacity() > PERSISTENT_BUF_MAX_CAP) {
+		std::vector<uint8_t>().swap(g_persistent_buf);
+	}
+}
+
 
 struct serialiser_state {
 	std::vector<uint8_t>& data;
@@ -85,12 +94,7 @@ struct serialiser_state {
 	int depth = 0;
 
 	serialiser_state(std::vector<uint8_t>& buf) : data(buf) {
-		// shrink buffer if previous encode was over 256kb
-		if (data.capacity() > 262144) {
-			std::vector<uint8_t>().swap(data); 
-		} else {
-			data.clear();
-		}
+		data.clear();
 		if (data.capacity() < 4096) {
 			data.reserve(4096);
 		}
@@ -1029,10 +1033,12 @@ static int encode(lua_State* L) {
 	serialiser_state buf(g_persistent_buf);
 
 	if (!EncodeValue(L, 1, buf)) {
+		ReleaseLargeBuffer();
 		return luaL_error(L, "binary_pack: Failed to serialise table");
 	}
 
 	lua_pushlstring(L, (const char*)buf.data.data(), buf.data.size());
+	ReleaseLargeBuffer();
 	return 1;
 }
 
@@ -1069,6 +1075,7 @@ static int encode_sha(lua_State* L) {
 	serialiser_state buf(g_persistent_buf);
 
 	if (!EncodeValue(L, 1, buf)) {
+		ReleaseLargeBuffer();
 		return luaL_error(L, "binary_pack: Failed to serialise table");
 	}
 
@@ -1078,6 +1085,7 @@ static int encode_sha(lua_State* L) {
 	buf.write(digest, sizeof(digest));
 
 	lua_pushlstring(L, (const char*)buf.data.data(), buf.data.size());
+	ReleaseLargeBuffer();
 	return 1;
 }
 
@@ -1124,11 +1132,82 @@ static int decode_sha(lua_State* L) {
 	return 1;
 }
 
+static inline uint64_t SplitMix64Next(uint64_t& state) {
+	uint64_t z = (state += 0x9E3779B97F4A7C15ULL);
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+	return z ^ (z >> 31);
+}
+
+static int ApplyScrambleTransform(lua_State* L) {
+	size_t data_len;
+	const char* data = luaL_checklstring(L, 1, &data_len);
+
+	size_t key_len;
+	const char* key = luaL_checklstring(L, 2, &key_len);
+	if (key_len == 0) {
+		return luaL_error(L, "binary_pack: Scramble key cannot be empty");
+	}
+
+	if (data_len == 0) {
+		lua_pushlstring(L, "", 0);
+		return 1;
+	}
+
+	// hash key with SHA-256 to derive a 64-bit seed
+	uint8_t digest[32];
+	dmCrypt::HashSha256((const uint8_t*)key, (uint32_t)key_len, digest);
+
+	uint64_t k[4];
+	memcpy(k, digest, sizeof(digest));
+	// XOR to make sure that all bytes of the SHA particapte
+	uint64_t state = k[0] ^ k[1] ^ k[2] ^ k[3] ^ (uint64_t)data_len;
+
+	g_persistent_buf.resize(data_len);
+
+	const uint8_t* src = (const uint8_t*)data;
+	uint8_t* dst = g_persistent_buf.data();
+
+	// process 8 bytes at a time
+	size_t offset = 0;
+	while (offset + 8 <= data_len) {
+		uint64_t chunk;
+		memcpy(&chunk, src + offset, 8);
+		chunk ^= SplitMix64Next(state);
+		memcpy(dst + offset, &chunk, 8);
+		offset += 8;
+	}
+
+	// handle remaining tail bytes
+	if (offset < data_len) {
+		uint64_t ks = SplitMix64Next(state);
+		while (offset < data_len) {
+			dst[offset] = src[offset] ^ (uint8_t)(ks & 0xFF);
+			ks >>= 8;
+			offset++;
+		}
+	}
+
+	lua_pushlstring(L, (const char*)dst, data_len);
+	ReleaseLargeBuffer();
+	return 1;
+}
+
+static int scramble(lua_State* L) {
+	return ApplyScrambleTransform(L);
+}
+
+static int unscramble(lua_State* L) {
+	return ApplyScrambleTransform(L);
+}
+
 static const luaL_reg Module_methods[] = {
 	{"encode", encode},
 	{"decode", decode},
 	{"encode_sha", encode_sha},
 	{"decode_sha", decode_sha},
+	{"scramble", scramble},
+	{"unscramble", unscramble},
 	{0, 0}
 };
 
